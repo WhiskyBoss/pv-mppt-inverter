@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>太陽能 MPPT 逆變器 PV MPPT Inverter</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0c1410;color:#ecf5ee}
+header{padding:22px 18px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,40px)}h1 span{color:#facc15;font-size:.55em;display:block;letter-spacing:.08em}
+.sub{color:#a9bfae;line-height:1.6}main{max-width:1100px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:#14231a;border:1px solid #274434;border-radius:16px;padding:16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+label{font-size:13px;color:#a9bfae;display:grid;gap:6px}input[type=range]{width:100%;accent-color:#facc15}select,button{background:#1d3325;color:#fff;border:1px solid #38604a;border-radius:10px;padding:10px}
+button{cursor:pointer;font-weight:700}button.primary{background:#facc15;color:#111;border:0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.kpi div{background:#0e1c13;border-radius:12px;padding:12px}.kpi b{font-size:22px;display:block;color:#fde68a}.kpi small{color:#93ac99}
+canvas{width:100%;height:330px;display:block;background:#0a1710;border-radius:12px}.note{color:#fcd34d;font-size:13px;line-height:1.6}
+footer{max-width:1100px;margin:auto;padding:0 18px 28px;color:#7e947f;font-size:12px;line-height:1.7}
+.badge{display:inline-block;background:#713f12;color:#fde68a;border-radius:999px;padding:2px 9px;font-size:12px}
+</style></head><body>
+<header><h1>☀️ 太陽能 MPPT 逆變器 <span>PV MPPT INVERTER</span></h1>
+<p class="sub">單二極體模型建構三個子串（各附旁路二極體）的 I–V / P–V 曲線；部分遮蔽造成多峰值，擾動觀察法（P&amp;O）與增量電導法（IncCond）都可能被困在局部峰值。升壓轉換器以工作週期 D 設定面板電壓。 <span class="badge">教學模型 · 示意參數</span></p></header>
+<main>
+<section class="card"><div class="row">
+<button data-preset="uniform">☀️ 均勻日照</button><button data-preset="shade1">🌥️ 一子串遮蔽</button><button data-preset="shade2">⛅ 兩子串不同遮蔽</button>
+</div><br><div class="grid">
+<label>子串1 日照 G₁ <b id="vG1"></b><input id="g1" type="range" min="50" max="1100" step="10" value="1000"></label>
+<label>子串2 日照 G₂ <b id="vG2"></b><input id="g2" type="range" min="50" max="1100" step="10" value="1000"></label>
+<label>子串3 日照 G₃ <b id="vG3"></b><input id="g3" type="range" min="50" max="1100" step="10" value="1000"></label>
+<label>電池溫度 <b id="vT"></b><input id="temp" type="range" min="0" max="75" step="1" value="25"></label>
+<label>MPPT 演算法<select id="algo"><option value="po">擾動觀察 P&amp;O</option><option value="inc">增量電導 IncCond</option><option value="global">全域掃描（對照）</option></select></label>
+<label>起始電壓 V₀ <b id="vV0"></b><input id="v0" type="range" min="5" max="38" step="0.5" value="35"></label>
+<label>步長 ΔV <b id="vStep"></b><input id="step" type="range" min="0.1" max="2" step="0.1" value="0.5"></label>
+</div><br><div class="row"><button class="primary" id="run">▶ 執行 MPPT 追蹤</button><span id="status" class="note"></span></div></section>
+
+<section class="card"><div class="kpi">
+<div><small>全域 MPP 功率</small><b id="kPmax">—</b><small>W</small></div>
+<div><small>V<sub>mp</sub> / I<sub>mp</sub></small><b id="kVmp">—</b><small id="kImp">V / A</small></div>
+<div><small>P–V 峰值數</small><b id="kPeaks">—</b><small>個</small></div>
+<div><small>MPPT 收斂功率</small><b id="kConv">—</b><small>W</small></div>
+<div><small>追蹤效率</small><b id="kEff">—</b><small>%（vs 全域）</small></div>
+<div><small>升壓 D（Vbus=400V）</small><b id="kDuty">—</b><small>工作週期</small></div>
+</div></section>
+
+<section class="card"><h3>P–V 曲線（黃）與 I–V 曲線（綠，右軸縮放）</h3><canvas id="chart" width="1000" height="370"></canvas>
+<p class="note">白點＝MPPT 軌跡，紅圈＝全域 MPP，藍圈＝局部峰值。試試「一子串遮蔽」+ 起始電壓 35 V：P&amp;O 會爬上高電壓側的局部峰值就停住，損失三成以上功率——這正是全域掃描／粒子群等改良法存在的原因。</p></section>
+
+<section class="card"><h3>📐 模型</h3><p class="sub">
+單二極體：<b>I = I<sub>ph</sub> − I<sub>0</sub>[exp((V+IR<sub>s</sub>)/(nN<sub>s</sub>V<sub>t</sub>))−1] − (V+IR<sub>s</sub>)/R<sub>sh</sub></b>（每子串 N<sub>s</sub>=20，R<sub>s</sub>=0.12Ω，R<sub>sh</sub>=250Ω，n=1.1，示意）。
+I<sub>ph</sub>∝日照 G；I<sub>0</sub> 隨溫度以能隙 E<sub>g</sub>=1.12 eV 變化，故溫度↑→V<sub>oc</sub>↓。
+串聯子串以共同電流 I 掃描：V(I)=ΣV<sub>i</sub>(I)，當 I 超過某子串 I<sub>sc</sub> 時旁路二極體導通、該子串電壓鉗制於 −0.7 V，形成階梯狀 I–V 與多峰 P–V。
+增量電導判據：MPP 處 dI/dV = −I/V。升壓轉換器（理想）：V<sub>bus</sub>=V<sub>pv</sub>/(1−D)。忽略開關漣波、逆變器效率與電網併聯控制——教學模型。</p></section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途之教學模型，模組參數為示意範例，不代表任何實際產品；發電量估算不構成投資或施工建議。實際系統設計請洽合格電機技師與設備原廠規格。</footer>
+<script>
+"use strict";
+// 示意子串參數 (20 cells)
+const CELL={Ns:20,n:1.1,Rs:0.12,Rsh:250,IscRef:10.0,VocRef:12.6,alpha:0.0005,Eg:1.12};
+const KB_EV=8.617333e-5, TREF=298.15;
+const _dpCache={};
+function diodeParams(G,Tc){
+ const key=G+"|"+Tc; if(_dpCache[key])return _dpCache[key];
+ const T=Tc+273.15, Vt=KB_EV*T, a=CELL.n*CELL.Ns*Vt;
+ const Iph=CELL.IscRef*(G/1000)*(1+CELL.alpha*(Tc-25));
+ const aRef=CELL.n*CELL.Ns*KB_EV*TREF;
+ const I0ref=CELL.IscRef/(Math.exp(CELL.VocRef/aRef)-1);
+ const I0=I0ref*Math.pow(T/TREF,3)*Math.exp(CELL.Eg/KB_EV*(1/TREF-1/T));
+ return _dpCache[key]={Iph,I0,a,T};
+}
+// current of one substring at voltage V (implicit in I -> Newton)
+function substringCurrent(V,G,Tc){
+ const {Iph,I0,a}=diodeParams(G,Tc); let I=Iph;
+ for(let k=0;k<60;k++){
+   const x=(V+I*CELL.Rs)/a, ex=Math.exp(Math.min(80,x));
+   const f=Iph-I0*(ex-1)-(V+I*CELL.Rs)/CELL.Rsh-I;
+   const df=-I0*ex*CELL.Rs/a-CELL.Rs/CELL.Rsh-1;
+   const d=-f/df; I+=d; if(Math.abs(d)<1e-10)break;
+ }
+ return I;
+}
+// voltage of one substring at current I (Newton on V; bypass clamp -0.7V)
+function substringVoltage(I,G,Tc){
+ const {Iph,I0,a}=diodeParams(G,Tc);
+ if(I>=Iph+0.7/CELL.Rsh) return -0.7; // bypass diode conducts (approx. threshold)
+ let V=CELL.VocRef*(1-I/Math.max(Iph,0.01)*0.25);
+ for(let k=0;k<40;k++){
+   const x=(V+I*CELL.Rs)/a, ex=Math.exp(Math.min(80,x));
+   const f=Iph-I0*(ex-1)-(V+I*CELL.Rs)/CELL.Rsh-I;
+   const df=-I0*ex/a-1/CELL.Rsh;
+   const d=-f/df; V+=d; if(Math.abs(d)<1e-9)break;
+ }
+ return Math.max(-0.7,V);
+}
+function stringVoltage(I,shading,Tc){return shading.reduce((s,G)=>s+substringVoltage(I,G,Tc),0);}
+function voc(shading,Tc){return stringVoltage(0,shading,Tc);}
+function isc(shading,Tc){ // current where V crosses 0 (bisection on I)
+ let lo=0,hi=Math.max(...shading)/1000*CELL.IscRef*1.3+0.5;
+ for(let k=0;k<42;k++){const m=(lo+hi)/2; if(stringVoltage(m,shading,Tc)>0)lo=m;else hi=m;}
+ return lo;
+}
+function stringCurrent(V,shading,Tc){
+ if(V>=voc(shading,Tc))return 0;
+ let lo=0,hi=Math.max(...shading)/1000*CELL.IscRef*1.15+0.2;
+ for(let k=0;k<42;k++){const m=(lo+hi)/2; if(stringVoltage(m,shading,Tc)>V)lo=m;else hi=m;}
+ return (lo+hi)/2;
+}
+function powerAt(V,shading,Tc){return V<=0?0:V*stringCurrent(V,shading,Tc);}
+function ivCurve(shading,Tc,points){
+ points=points||220; const Imax=isc(shading,Tc)*1.02, out=[];
+ for(let k=0;k<=points;k++){const I=Imax*k/points,V=stringVoltage(I,shading,Tc);
+   if(V>-1)out.push({I,V:Math.max(0,V),P:Math.max(0,V)*I});}
+ return out.sort((a,b)=>a.V-b.V);
+}
+function findPeaks(curve){
+ const peaks=[];
+ for(let i=2;i<curve.length-2;i++){
+   if(curve[i].P>curve[i-1].P&&curve[i].P>=curve[i+1].P&&curve[i].P>curve[i-2].P&&curve[i].P>=curve[i+2].P&&curve[i].P>5){
+     if(peaks.length&&curve[i].V-peaks[peaks.length-1].V<2){
+       if(curve[i].P>peaks[peaks.length-1].P)peaks[peaks.length-1]=curve[i];
+     }else peaks.push(curve[i]);
+   }
+ }
+ return peaks;
+}
+function globalMPP(shading,Tc){
+ const curve=ivCurve(shading,Tc,600);
+ let best=curve[0]; curve.forEach(p=>{if(p.P>best.P)best=p;});
+ // golden refine around best V
+ let lo=Math.max(0.1,best.V-1),hi=best.V+1;
+ for(let k=0;k<36;k++){const m1=lo+0.382*(hi-lo),m2=lo+0.618*(hi-lo);
+   if(powerAt(m1,shading,Tc)<powerAt(m2,shading,Tc))lo=m1;else hi=m2;}
+ const V=(lo+hi)/2,I=stringCurrent(V,shading,Tc);
+ return {V,I,P:V*I,peaks:findPeaks(ivCurve(shading,Tc,400)),voc:voc(shading,Tc),isc:isc(shading,Tc)};
+}
+function boostDuty(Vpv,Vbus){return Math.max(0,Math.min(0.95,1-Vpv/(Vbus||400)));}
+function simulateMPPT(opts){
+ const o=Object.assign({algo:"po",shading:[1000,1000,1000],temp:25,v0:35,step:0.5,iters:140},opts||{});
+ const g=globalMPP(o.shading,o.temp), Vmax=g.voc-0.2;
+ let V=Math.min(o.v0,Vmax), dir=-1, prevP=powerAt(V,o.shading,o.temp);
+ const traj=[{V,I:stringCurrent(V,o.shading,o.temp),P:prevP}];
+ if(o.algo==="global"){
+   // coarse scan then settle (對照組)
+   for(let v=2;v<Vmax;v+=2)traj.push({V:v,I:stringCurrent(v,o.shading,o.temp),P:powerAt(v,o.shading,o.temp)});
+   V=g.V; for(let k=0;k<30;k++)traj.push({V,I:g.I,P:g.P}); // scan done -> hold at global MPP
+ }else{
+   for(let k=0;k<o.iters;k++){
+     if(o.algo==="po"){
+       const Vn=Math.max(0.5,Math.min(Vmax,V+dir*o.step));
+       const Pn=powerAt(Vn,o.shading,o.temp);
+       if(Pn<prevP)dir=-dir; // reverse; classic P&O oscillates around peak
+       V=Vn;prevP=Pn;
+     }else{ // incremental conductance
+       const I=stringCurrent(V,o.shading,o.temp), dV=0.05;
+       const dIdV=(stringCurrent(V+dV,o.shading,o.temp)-stringCurrent(Math.max(0.1,V-dV),o.shading,o.temp))/(2*dV);
+       const cond=dIdV+I/V; // =0 at MPP; >0 left of MPP (raise V), <0 right (lower V)
+       if(Math.abs(cond)>0.002)V=Math.max(0.5,Math.min(Vmax,V+Math.sign(cond)*o.step));
+       prevP=powerAt(V,o.shading,o.temp);
+     }
+     traj.push({V,I:stringCurrent(V,o.shading,o.temp),P:powerAt(V,o.shading,o.temp)});
+   }
+ }
+ const tail=traj.slice(-20), convP=tail.reduce((a,p)=>a+p.P,0)/tail.length;
+ const convV=tail.reduce((a,p)=>a+p.V,0)/tail.length;
+ return {traj,global:g,convP,convV,efficiency:convP/g.P,duty:boostDuty(convV),algo:o.algo};
+}
+// ---- UI ----
+const $=id=>typeof document!=="undefined"?document.getElementById(id):null;
+let last=null;
+function readOpts(){return{shading:[+$("g1").value,+$("g2").value,+$("g3").value],temp:+$("temp").value,
+ algo:$("algo").value,v0:+$("v0").value,step:+$("step").value};}
+function labels(){const o=readOpts();
+ $("vG1").textContent=o.shading[0]+" W/m²";$("vG2").textContent=o.shading[1]+" W/m²";$("vG3").textContent=o.shading[2]+" W/m²";
+ $("vT").textContent=o.temp+" °C";$("vV0").textContent=o.v0.toFixed(1)+" V";$("vStep").textContent=o.step.toFixed(1)+" V";}
+function draw(o,r){
+ const c=$("chart");if(!c||!c.getContext)return;let ctx;try{ctx=c.getContext("2d");}catch(e){return;}if(!ctx)return;
+ const curve=ivCurve(o.shading,o.temp,260),W=c.width,H=c.height,pad=54;
+ const Vmax=Math.max(40,r.global.voc*1.05),Pmax=r.global.P*1.15,Imax=r.global.isc*1.15;
+ const X=v=>pad+(W-pad-16)*v/Vmax, Yp=p=>16+(H-58)*(1-p/Pmax), Yi=i=>16+(H-58)*(1-i/Imax);
+ ctx.clearRect(0,0,W,H);ctx.strokeStyle="#274434";ctx.fillStyle="#93ac99";ctx.font="12px system-ui";
+ for(let v=0;v<=Vmax;v+=10){ctx.beginPath();ctx.moveTo(X(v),16);ctx.lineTo(X(v),H-42);ctx.stroke();ctx.fillText(v+"V",X(v)-8,H-22);}
+ for(let p=0;p<=Pmax;p+=100){ctx.beginPath();ctx.moveTo(pad,Yp(p));ctx.lineTo(W-16,Yp(p));ctx.stroke();ctx.fillText(p+"W",6,Yp(p)+4);}
+ ctx.strokeStyle="#4ade80";ctx.lineWidth=2;ctx.beginPath();
+ curve.forEach((p,i)=>i?ctx.lineTo(X(p.V),Yi(p.I)):ctx.moveTo(X(p.V),Yi(p.I)));ctx.stroke();
+ ctx.strokeStyle="#facc15";ctx.lineWidth=2.5;ctx.beginPath();
+ curve.forEach((p,i)=>i?ctx.lineTo(X(p.V),Yp(p.P)):ctx.moveTo(X(p.V),Yp(p.P)));ctx.stroke();ctx.lineWidth=1;
+ r.global.peaks.forEach(p=>{ctx.strokeStyle="#60a5fa";ctx.lineWidth=2;ctx.beginPath();ctx.arc(X(p.V),Yp(p.P),8,0,7);ctx.stroke();});
+ ctx.strokeStyle="#ef4444";ctx.beginPath();ctx.arc(X(r.global.V),Yp(r.global.P),11,0,7);ctx.stroke();
+ ctx.fillStyle="#fff";r.traj.forEach(p=>{ctx.beginPath();ctx.arc(X(p.V),Yp(p.P),3,0,7);ctx.fill();});
+ ctx.fillStyle="#fde68a";ctx.fillText("全域 MPP "+r.global.P.toFixed(0)+"W @ "+r.global.V.toFixed(1)+"V",Math.min(W-220,X(r.global.V)+14),Yp(r.global.P)-12);
+}
+function run(){labels();const o=readOpts();last=simulateMPPT(o);const r=last;
+ $("kPmax").textContent=r.global.P.toFixed(0);
+ $("kVmp").textContent=r.global.V.toFixed(1)+" / "+r.global.I.toFixed(2);
+ $("kImp").textContent="V / A（Voc "+r.global.voc.toFixed(1)+"V）";
+ $("kPeaks").textContent=r.global.peaks.length;
+ $("kConv").textContent=r.convP.toFixed(0);$("kEff").textContent=(r.efficiency*100).toFixed(1);
+ $("kDuty").textContent=r.duty.toFixed(3);
+ $("status").textContent=r.efficiency>0.97?"✅ 成功追蹤全域 MPP":
+   "⚠️ 被困局部峰值！損失 "+((1-r.efficiency)*100).toFixed(0)+"% 功率（改起始電壓或用全域掃描試試）";
+ draw(o,r);return r;}
+const PRESETS={uniform:{g1:1000,g2:1000,g3:1000},shade1:{g1:1000,g2:1000,g3:250},shade2:{g1:1000,g2:550,g3:200}};
+if(typeof document!=="undefined"&&$("run")){
+ ["g1","g2","g3","temp","algo","v0","step"].forEach(id=>$(id).addEventListener("input",run));
+ $("run").addEventListener("click",run);
+ document.querySelectorAll("[data-preset]").forEach(b=>b.addEventListener("click",()=>{
+   const p=PRESETS[b.dataset.preset];Object.keys(p).forEach(k=>$(k).value=p[k]);run();}));
+ run();
+}
+window.__app={CELL,diodeParams,substringCurrent,substringVoltage,stringVoltage,stringCurrent,powerAt,ivCurve,findPeaks,globalMPP,boostDuty,simulateMPPT,voc,isc,getLast:()=>last,run};
+</script></body></html>
